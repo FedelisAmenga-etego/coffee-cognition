@@ -4,7 +4,7 @@ Is daily coffee intake linked to thinking and memory? An analysis in R and Quart
 
 > **Note:** This project uses a **simulated dataset** for learning purposes. The findings do not apply to real people.
 
-**[Read the full analysis, explained in plain English](analysis.md)**
+**[Read the full analysis, explained in plain English](analysis.qmd)**
 
 ## The data
 
