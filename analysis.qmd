@@ -1,0 +1,414 @@
+---
+title: "Coffee and Cognition"
+author: "Fedelis Amenga-etego"
+format:
+  gfm: default
+  html: default
+execute:
+  message: false
+  warning: false
+editor: visual
+---
+
+# Daily Coffee Consumption and Cognitive Function
+
+## Question
+
+**Is daily coffee consumption associated with cognitive function?**
+
+## Load Packages and Import Data
+
+**Load the tools.** `library(tidyverse)` switches on a collection of R tools for reading, cleaning, summarising and plotting data.
+
+```{r}
+library(tidyverse)
+```
+
+**Read the data.** `read_csv()` imports the spreadsheet file and stores it as `coffee_raw`. We never edit the original file.
+
+```{r}
+coffee_raw <- read_csv("data/coffee_cognition.csv")
+```
+
+## Data Inspection
+
+**Peek at the data.** `head()` shows the first six rows. Each row is one person.
+
+```{r}
+head(coffee_raw)
+```
+
+**What we see:** information on age, sex, education, coffee, sleep and so on. Some entries are inconsistent (`TERTIARY` and `Primary`, `M` and `Male`) and some are blank (`NA`).
+
+**Check the structure.** `glimpse()` lists every column and whether it holds text (`chr`) or numbers (`dbl`).
+
+```{r}
+glimpse(coffee_raw)
+```
+
+**What we see:** 303 rows and 10 columns. `moca_score` is a short test of thinking and memory, scored from 0 to 30. Higher is better.
+
+**Look for odd values.** `summary()` gives the smallest, middle, average and largest value of each number column.
+
+```{r}
+summary(coffee_raw)
+```
+
+**What we see:** some values cannot be right: an age of 999, a score of 45 out of 30, -1 cups of coffee and 0 hours of sleep. 25 cups a day is also very doubtful.
+
+**Count repeated rows.** `duplicated()` flags exact copies and `sum()` counts them.
+
+```{r}
+sum(duplicated(coffee_raw))
+```
+
+**What we see:** 3 rows are copies.
+
+**Show the copies.** `get_dupes()` from the `janitor` package displays them side by side.
+
+```{r}
+janitor::get_dupes(coffee_raw)
+```
+
+**What we see:** participants P006, P061 and P151 were each entered twice.
+
+**Check spelling.** `unique()` lists the different ways sex, smoking and education were typed.
+
+```{r}
+unique(coffee_raw$sex); unique(coffee_raw$smoker); unique(coffee_raw$education)
+```
+
+**What we see:** the same answer was typed in several ways, such as `M`, `male` and `Male`. R treats these as different groups.
+
+**Count blanks.** `is.na()` finds missing entries and `colSums()` totals them for each column.
+
+```{r}
+colSums(is.na(coffee_raw))
+```
+
+**What we see:** most columns have some gaps. Sleep has the most (34).
+
+## Data Cleaning and Mutation
+
+**Clean the data.**
+
+- `distinct()` removes the repeated rows.
+- `rename()` shortens the coffee column name to `cups_per_day`.
+- The first `mutate()` blanks out impossible or implausible values (age above 110, score above 30, cups below 0 or above 15, 0 hours of sleep) and makes the smoking answers consistent. The 15-cup limit is our own judgement.
+- The second `mutate()` makes sex and education consistent, then creates coffee groups (none, 1-2, 3-4, 5 or more cups) and age groups.
+
+```{r}
+coffee_clean <- coffee_raw |> 
+  distinct() |> 
+  rename(cups_per_day = coffee_cups_per_day) |> 
+  # set impossible or implausible values to missing
+  mutate(age = if_else(age > 110, NA, age),
+         moca_score = if_else(moca_score > 30, NA, moca_score),
+         cups_per_day = if_else(cups_per_day < 0 | cups_per_day > 15, NA, cups_per_day),
+         sleep_hours = if_else(sleep_hours == 0, NA, sleep_hours),
+         smoker = str_to_title(smoker)) |> 
+  mutate(sex = case_when(sex %in% c("male", "M") ~ "Male",
+                         sex %in% c("female", "F") ~ "Female",
+                         TRUE ~ sex),
+         education = factor(str_to_title(education), levels = c("Primary",
+                                                                "Secondary",
+                                                                "Tertiary")),
+         coffee_group = case_when(cups_per_day == 0 ~ "None",
+                                  cups_per_day <= 2 ~ "Low (1-2)",
+                                  cups_per_day <= 4 ~ "Moderate (3-4)",
+                                  cups_per_day >= 5 ~ "High (5+)"),
+         coffee_group = factor(coffee_group, levels = c("None", "Low (1-2)",
+                                                        "Moderate (3-4)", "High (5+)")),
+         age_group = cut(age, breaks = c(17, 39, 59, Inf), 
+                         labels = c("18-39", "40-59", "60+")))
+
+```
+
+## Saving the cleaned data
+
+**Save the clean data.** `write_rds()` stores it so that we do not have to clean it again.
+
+```{r}
+write_rds(coffee_clean, "data/coffee_clean.rds")
+```
+
+## ANALYSIS
+
+**Reload the clean data.** `read_rds()` opens the saved copy for analysis.
+
+```{r}
+coffee <- read_rds("data/coffee_clean.rds")
+```
+
+**Count blanks again** after cleaning.
+
+```{r}
+colSums(is.na(coffee))
+```
+
+**What we see:** some counts went up because impossible values are now treated as missing.
+
+**Keep complete records.** `drop_na()` keeps only people with all the information our models need.
+
+```{r}
+# Handling missing data
+# Complete-case analysis on the variables we need
+
+analysis_df <- coffee |> 
+  drop_na(moca_score, cups_per_day, age, education, sleep_hours, smoker)
+```
+
+**How many people are left?** `nrow()` counts rows.
+
+```{r}
+nrow(coffee); nrow(analysis_df)
+```
+
+**What we see:** 222 of 300 people are analysed. The other 78 (26%) had missing information. If they differ from the rest, our results could be biased.
+
+### Descriptive Statistics
+
+**Describe the whole group** using averages. `sd` (standard deviation) shows how spread out the scores are.
+
+```{r}
+# entire data set
+analysis_df |> 
+  summarise(n = n(),
+            mean_age = mean(age),
+            mean_cups = mean(cups_per_day),
+            mean_moca = mean(moca_score),
+            sd_moca = sd(moca_score))
+```
+
+**What we see:** the average person is about 51 years old, drinks 2.5 cups a day and scores 25.4 out of 30. Scores typically differ from the average by about 2.7 points.
+
+**Compare the coffee groups.** `group_by()` splits people into groups and `summarise()` describes each one.
+
+```{r}
+# by coffee group
+group_summary <- analysis_df |> 
+  group_by(coffee_group) |> 
+  summarise(n = n(),
+            mean_moca = round(mean(moca_score), 2),
+            sd_moca = round(sd(moca_score), 2),
+            mean_age = round(mean(age), 1),
+            .groups = "drop")
+group_summary
+```
+
+People drinking 1-4 cups averaged about 25.8. Non-drinkers averaged 24.4 and those drinking 5 or more averaged 23.6. The non-drinker group is small (14 people). This table does not yet allow for age or other differences.
+
+### Visualization
+
+**Plot the scores.** A histogram shows how many people got each score.
+
+```{r}
+# Distribution of the outcome variable
+ggplot(analysis_df, aes(moca_score)) +
+  geom_histogram(fill = "steelblue", colour = "white", binwidth = 1) +
+  labs(title = "Distribution of MoCA scores",
+       x = "MoCA score",
+       y = "Count")
+```
+
+Most people scored between 24 and 28.
+
+**Plot scores by coffee group.** In each box, the middle line is the typical (median) score and the box holds the middle half of people.
+
+```{r}
+# MoCA by coffee group
+analysis_df |> 
+  ggplot(aes(coffee_group, moca_score, fill = coffee_group)) +
+  geom_boxplot(show.legend = F) +
+  labs(title = "Cognitive Function by Coffee Consumption",
+       x = "Coffee group (cups/day)",
+       y = "MoCA score")
+```
+
+The 1-2 and 3-4 cup groups sit a little higher than the other two. There is a lot of overlap, so coffee group alone cannot predict a person's score.
+
+**Plot every person.** Each dot is one person, nudged sideways so dots don't hide each other. The red line follows the trend and the grey band shows uncertainty.
+
+```{r}
+# dose-response shape
+ggplot(analysis_df, aes(cups_per_day, moca_score)) +
+  geom_jitter(width = 0.15, alpha = 0.4) +
+  geom_smooth(method = "loess", se = T, colour = "firebrick") +
+  labs(title = "MoCA score vs Cups of Coffee per day",
+       x = "Cups per day",
+       y = "MoCA Score")
+```
+
+**What we see:** the line rises slightly up to about 2-3 cups and then falls. The band is wide at high intakes because few people drink that much.
+
+**Check the role of age.** Age could affect both coffee habits and test scores, which might mislead us.
+
+```{r}
+# is age a confounder
+analysis_df |> 
+  ggplot(aes(age, moca_score, colour = coffee_group)) +
+  geom_point(alpha = 0.6) +
+  geom_smooth(method = "lm", se = F) +
+  labs(title = "MoCA vs Age, by Coffee Group", 
+       y = "MoCA score",
+       colour = "Coffee group")
+```
+
+**What we see:** scores fall with age in every coffee group, so we must take age into account.
+
+### Simple group comparison
+
+**Test the group differences.** `aov()` (analysis of variance) asks whether the group averages differ more than chance would explain.
+
+```{r}
+anova_fit <- aov(moca_score ~ coffee_group, data = analysis_df)
+parameters::model_parameters(anova_fit)
+```
+
+**What we see:** p = 0.0006. A difference this large would be very unlikely if all groups truly had the same average.
+
+**Find which groups differ.** `TukeyHSD()` compares every pair and allows for making several comparisons.
+
+```{r}
+TukeyHSD(anova_fit)
+```
+
+Only the 5+ group is clearly different: about 2 points lower than the 1-2 and 3-4 cup groups. We found no clear difference between the other pairs.
+
+### Regression Modeling
+
+**Model 1: coffee only.** `lm()` fits a straight line linking cups to score.
+
+```{r}
+# model 1
+m1 <- lm(moca_score ~ cups_per_day, data = analysis_df)
+summary(m1)
+```
+
+**What we see:** each extra cup goes with a score about 0.27 points lower. Coffee alone explains only about 3% of the differences between people (R-squared).
+
+**Model 2: a fair comparison.** We add age, education, sleep, sex and smoking, so we compare people who are similar on these.
+
+```{r}
+# model 2
+m2 <- lm(moca_score ~ cups_per_day + age + 
+           education + sleep_hours + sex + smoker, data = analysis_df)
+summary(m2)
+```
+
+Each extra cup goes with a score 0.21 points lower. The model now explains 49% of the differences, mostly thanks to age and sleep. A straight line may still miss a curve.
+
+**Model 3: allow a curve.** `I(cups_per_day^2)` adds coffee squared, which lets the line bend.
+
+```{r}
+# model 3
+m3 <- lm(moca_score ~ cups_per_day + I(cups_per_day^2) + 
+           age + education + sleep_hours + sex + smoker, data = analysis_df)
+summary(m3)
+```
+
+The squared term is negative and very unlikely to be due to chance, so the line bends into an upside-down U. The model explains 57%. Older age goes with lower scores, while more sleep and tertiary education go with higher ones. We found no clear link with sex or smoking.
+
+**Tidy the results.** `tidy()` turns the model output into a table with 95% confidence intervals (a plausible range for each effect), rounded to 3 decimals.
+
+```{r}
+library(broom)
+tidy(m3, conf.int = TRUE) |> 
+  mutate(across(where(is.numeric), ~ round(.x, 3)))
+```
+
+**What we see:** if a range includes 0, we cannot be confident there is any link. A p-value shown as 0 means smaller than 0.001.
+
+**Compare the three models.** For AIC and BIC, lower is better. A higher adjusted R-squared is better.
+
+```{r}
+# comparing the models
+bind_rows(glance(m1) |> mutate(model = "Unadjusted"),
+          glance(m2) |> mutate(model = "Adjusted, linear"),
+          glance(m3) |> mutate(model = "Adjusted, quadratic")) |> 
+  select(model, r.squared, adj.r.squared, AIC, BIC)
+```
+
+The curved model is best on all of these.
+
+**Is the curve needed?** `anova()` compares the straight and curved models.
+
+```{r}
+# DOES THE QUADRATIC TERM IMPROVE THE FIT?
+anova(m2, m3)
+```
+
+Yes. The curve improves the fit (p \< 0.001).
+
+**Check the model is reasonable.** `plot()` draws four diagnostic charts and `par()` arranges them in a 2 by 2 grid.
+
+```{r}
+# checking the model
+par(mfrow = c(2, 2)); plot(m3); par(mfrow = c(1, 1))
+```
+
+The errors show no strong pattern, mostly follow the expected straight line, and no single person appears to dominate the results.
+
+**Picture the effects.** Each dot is an estimated effect and the bar is its range. The dashed line means no effect.
+
+```{r}
+# coefficient plot
+tidy(m3, conf.int = TRUE) |> 
+  filter(term != "(Intercept)") |> 
+  ggplot(aes(estimate, reorder(term, estimate))) +
+  geom_point() +
+  geom_errorbar(aes(xmin = conf.low, xmax = conf.high), width = 0.2) +
+  geom_vline(xintercept = 0, linetype = "dashed") +
+  labs(title = "Adjusted Associations with MoCA Score",
+       x = "Estimate (95% CI)",
+       y = NULL)
+```
+
+Bars that do not cross the line indicate a clear link. The two coffee terms must be read together, and effects measured in different units (years, hours, cups) should not be compared by size.
+
+**Predict scores at different intakes.** `tibble()` builds example people (a woman of average age and sleep, secondary education, non-smoker) who differ only in coffee. `predict()` estimates their scores.
+
+```{r}
+# predicted MoCA scores across coffee intake
+new_data <- tibble(cups_per_day = seq(0, 9, by = 0.5),
+                   age = mean(analysis_df$age),
+                   education = factor("Secondary", 
+                                      levels = levels(analysis_df$education)),
+                   sleep_hours = mean(analysis_df$sleep_hours),
+                   sex = "Female",
+                   smoker = "No")
+
+predict(m3, newdata = new_data, interval = "confidence") |> 
+  as_tibble() |> 
+  bind_cols(new_data) |> 
+  ggplot(aes(cups_per_day, fit)) +
+  geom_ribbon(aes(ymin = lwr, ymax = upr), alpha = 0.2) +
+  geom_line(linewidth = 1) +
+  labs(title = "Predicted MoCA Score by Daily Coffee Intake",
+       subtitle = "Adjusted for age, education, sleep, sex, and smoking",
+       x = "Cups per day",
+       y = "Predicted MoCA score")
+```
+
+**What we see:** predicted scores rise to a peak near 3 cups, then fall. Be cautious beyond 7 cups, where we have very few people.
+
+**Find the peak.** A little algebra on the two coffee numbers gives the intake with the highest predicted score.
+
+```{r}
+# estimated intake with the highest predicted MoCA
+b <- coef(m3)
+-b["cups_per_day"] / (2 * b["I(cups_per_day^2)"])
+```
+
+**What we see:** about 2.9 cups a day. This is an estimate, not a recommendation.
+
+## Summary in plain English
+
+We asked whether daily coffee is linked to thinking and memory. After cleaning the data and allowing for age, education, sleep, sex and smoking, people drinking about 3 cups a day had the highest predicted scores. Those drinking none, or a lot, scored lower.
+
+**Cautions**
+
+- This does not show that coffee causes better or worse thinking. Other things we did not measure may explain the link.
+- About a quarter of people were left out because of missing information.
+- The curve depends on excluding one record of 25 cups a day. With it included, the curve is no longer detected.
+- Few people drank more than 7 cups a day.
